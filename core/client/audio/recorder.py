@@ -79,13 +79,14 @@ class AudioRecorder:
             self.state.pop_audio_file(message.task_id)
             # 具体错误日志由 WebSocketManager 记录
     
-    async def record_and_send(self) -> None:
+    async def record_and_send(self, queue_in: Optional[asyncio.Queue] = None) -> None:
         """
         录音并发送数据
 
         从队列中读取音频数据，保存到文件（如果启用），
         并发送到服务端进行识别。
         """
+        queue = queue_in if queue_in is not None else self.state.queue_in
         try:
             # 生成唯一任务 ID
             self.task_id = str(uuid.uuid1())
@@ -101,12 +102,18 @@ class AudioRecorder:
                 self._file_manager = AudioFileManager()
             
             # 从队列读取数据
-            while task := await self.state.queue_in.get():
-                self.state.queue_in.task_done()
+            while task := await queue.get():
+                queue.task_done()
                 
                 if task['type'] == 'begin':
                     self._start_time = task['time']
-                    logger.debug(f"录音开始，时间戳: {self._start_time}")
+                    pre_roll = task.get('pre_roll')
+                    if pre_roll:
+                        self._cache.extend(pre_roll)
+                    logger.debug(
+                        f"录音开始，时间戳: {self._start_time}, "
+                        f"预录块数: {len(pre_roll) if pre_roll else 0}"
+                    )
                     
                 elif task['type'] == 'data':
                     # 在阈值之前积攒音频数据
@@ -123,8 +130,9 @@ class AudioRecorder:
                         self.state.register_audio_file(self.task_id, file_path)
                         logger.debug(f"创建音频文件: {file_path}")
                     
-                    # 获取音频数据
+                    # 获取音频数据（合并预录及阈值前缓存与当前音频块，避免丢失阈值边界的 50ms 数据）
                     if self._cache:
+                        self._cache.append(task['data'])
                         data = np.concatenate(self._cache)
                         self._cache.clear()
                     else:
@@ -156,6 +164,14 @@ class AudioRecorder:
                     if self._cache:
                         data = np.concatenate(self._cache)
                         self._cache.clear()
+
+                        if Config.save_audio and self._file_manager and file_path is None:
+                            file_path, _ = self._file_manager.create(
+                                data.shape[1],
+                                self._start_time
+                            )
+                            self.state.register_audio_file(self.task_id, file_path)
+                            logger.debug(f"创建音频文件: {file_path}")
                         
                         self._duration += len(data) / 48000
                         if Config.save_audio and self._file_manager:
@@ -201,16 +217,12 @@ class AudioRecorder:
                     break
 
         except asyncio.CancelledError:
-            # 录音被取消（短按时间过短 / 单击模式超时取消）。
-            # 此时本会话的 begin 以及阈值前积攒的 data 可能还残留在全局
-            # queue_in 中，而该队列由所有录音会话共用。若不清理，下一次
-            # record_and_send() 会读到带旧 task_id 语义的脏数据，导致
-            # 「前文丢失 / 旧结果混入」的串线问题。
+            # 录音被取消（短按时间过短 / 单击模式超时取消），排空当前会话队列。
             drained = 0
             while True:
                 try:
-                    self.state.queue_in.get_nowait()
-                    self.state.queue_in.task_done()
+                    queue.get_nowait()
+                    queue.task_done()
                     drained += 1
                 except asyncio.QueueEmpty:
                     break

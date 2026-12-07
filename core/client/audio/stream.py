@@ -8,14 +8,18 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import deque
+import math
 import sys
 import time
 import threading
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
 import sounddevice as sd
 
+from config_client import ClientConfig as Config
 from core.client.state import console
 from . import logger
 
@@ -54,11 +58,84 @@ class AudioStreamManager:
         self.app = app
         self._channels = 1
         self._running = False  # 标志是否应该运行
+        self._lock = threading.Lock()
+        self._pre_roll: deque[Tuple[float, np.ndarray]] = deque()
+        self._active_queue: Optional[asyncio.Queue] = None
 
     @property
     def state(self) -> ClientState:
         """快捷访问状态单例"""
         return self.app.state
+
+    @staticmethod
+    def _get_pre_roll_duration() -> float:
+        """获取预录缓冲时长（秒）"""
+        return max(0.0, float(getattr(Config, 'pre_roll_duration', 0.0)))
+
+    def _enqueue_threadsafe(self, queue: Optional[asyncio.Queue], item: dict) -> None:
+        """线程安全地将消息投入事件循环队列（按调用顺序保序）"""
+        loop = self.app.loop
+        if not loop or queue is None:
+            return
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+        except RuntimeError:
+            # 事件循环已关闭时静默忽略
+            pass
+
+    def begin_recording(self, start_time: float) -> asyncio.Queue:
+        """
+        原子切换到录音状态，取出预录环形缓冲并创建本次会话独立队列。
+
+        在锁内完成：取出预录缓冲 -> 切换 recording=True -> 投递 begin，
+        确保预录音频与实时音频之间零丢帧、零重复、严格按时间有序，
+        且各次录音会话互不串线。
+        """
+        with self._lock:
+            pre_roll_sec = self._get_pre_roll_duration()
+            pre_roll_chunks: List[np.ndarray] = []
+            if pre_roll_sec > 0 and self._pre_roll:
+                # 过滤掉过久之前的陈旧音频块（例如系统休眠唤醒残留）
+                cutoff = start_time - pre_roll_sec - self.BLOCK_DURATION * 2
+                pre_roll_chunks = [
+                    chunk for ts, chunk in self._pre_roll if ts >= cutoff
+                ]
+            self._pre_roll.clear()
+
+            session_queue: asyncio.Queue = asyncio.Queue()
+            self._active_queue = session_queue
+            self.state.queue_in = session_queue
+            self.state.start_recording(start_time)
+
+            self._enqueue_threadsafe(session_queue, {
+                'type': 'begin',
+                'time': start_time,
+                'data': None,
+                'pre_roll': pre_roll_chunks,
+            })
+
+        if pre_roll_chunks:
+            logger.debug(
+                f"录音开始，附带预录缓冲 {len(pre_roll_chunks)} 块 "
+                f"({len(pre_roll_chunks) * self.BLOCK_DURATION:.2f}s)"
+            )
+        return session_queue
+
+    def end_recording(self, send_finish: bool = True) -> float:
+        """
+        原子结束录音状态，并可选向当前会话队列投递 finish 标志。
+        """
+        with self._lock:
+            target_queue = self._active_queue or self.state.queue_in
+            self._active_queue = None
+            duration = self.state.stop_recording()
+            if send_finish:
+                self._enqueue_threadsafe(target_queue, {
+                    'type': 'finish',
+                    'time': time.time(),
+                    'data': None,
+                })
+        return duration
 
     def _audio_callback(
         self,
@@ -70,24 +147,29 @@ class AudioStreamManager:
         """
         音频数据回调函数
 
-        当音频流接收到新数据时调用，将数据放入异步队列中。
+        - 录音中：直接投递到当前会话的异步队列
+        - 未录音：写入预录环形缓冲区，保留按键前的一小段音频
         """
-        # 只在录音状态时处理数据
-        if not self.state.recording:
-            return
+        now = time.time()
 
-        import asyncio
-
-        # 将数据放入队列
-        if self.app.loop and self.state.queue_in:
-            asyncio.run_coroutine_threadsafe(
-                self.state.queue_in.put({
+        with self._lock:
+            if self.state.recording:
+                target_queue = self._active_queue or self.state.queue_in
+                self._enqueue_threadsafe(target_queue, {
                     'type': 'data',
-                    'time': time.time(),
+                    'time': now,
                     'data': indata.copy(),
-                }),
-                self.app.loop
-            )
+                })
+                return
+
+            pre_roll_sec = self._get_pre_roll_duration()
+            if pre_roll_sec > 0:
+                max_blocks = max(1, math.ceil(pre_roll_sec / self.BLOCK_DURATION))
+                self._pre_roll.append((now, indata.copy()))
+                while len(self._pre_roll) > max_blocks:
+                    self._pre_roll.popleft()
+            elif self._pre_roll:
+                self._pre_roll.clear()
 
     def _on_stream_finished(self) -> None:
         """音频流结束回调"""
@@ -178,6 +260,10 @@ class AudioStreamManager:
                 logger.debug(f"停止音频流时发生错误: {e}")
             finally:
                 self.state.stream = None
+
+        with self._lock:
+            self._pre_roll.clear()
+            self._active_queue = None
 
     def reopen(self) -> Optional[sd.InputStream]:
         """
