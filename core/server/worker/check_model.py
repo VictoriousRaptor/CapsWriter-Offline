@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from config_server import ServerConfig as Config
-from config_server import ModelPaths, ModelDownloadLinks
+from config_server import ModelPaths, ModelDownloadLinks, FireRedASRArgs
 from core.server.state import console
 from . import logger
 
@@ -56,6 +56,21 @@ def check_model() -> None:
             ModelPaths.qwen3_asr_gguf_encoder_backend,
             ModelPaths.qwen3_asr_gguf_llm_decode,
         ]
+    elif model_type == 'firered_asr':
+        variant = getattr(FireRedASRArgs, 'variant', 'aed').lower()
+        if variant == 'ctc':
+            model_dir = ModelPaths.firered_asr_ctc_dir
+            required_files = [
+                Path(FireRedASRArgs.ctc_model),
+                Path(FireRedASRArgs.tokens),
+            ]
+        else:
+            model_dir = ModelPaths.firered_asr_dir
+            required_files = [
+                Path(FireRedASRArgs.encoder),
+                Path(FireRedASRArgs.decoder),
+                Path(FireRedASRArgs.tokens),
+            ]
     else:
         error_msg = f"不支持的模型类型: {Config.model_type}"
         logger.error(error_msg)
@@ -63,6 +78,7 @@ def check_model() -> None:
     [bold red]不支持的模型类型：{Config.model_type}[/bold red]
 
     请在 config_server.py 中将 ServerConfig.model_type 设置为：
+    - 'firered_asr'
     - 'fun_asr_nano'
     - 'sensevoice'
     - 'paraformer'

@@ -5,6 +5,7 @@ from config_server import (
     ServerConfig as Config,
     ParaformerArgs, SenseVoiceArgs, 
     FunASRNanoGGUFArgs, Qwen3ASRGGUFArgs,
+    FireRedASRArgs,
     ModelPaths, ForceAlignerGGUFArgs
 )
 
@@ -39,11 +40,17 @@ class EngineFactory:
         from .qwen_asr_gguf.asr_engine import QwenASREngine, ASREngineConfig as QwenASRConfig
         return QwenASREngine, QwenASRConfig, Qwen3ASRGGUFArgs
 
+    @staticmethod
+    def _load_firered_asr():
+        from .firered_asr_onnx.asr_engine import FireRedASREngine, FireRedASRConfig
+        return FireRedASREngine, FireRedASRConfig, FireRedASRArgs
+
     _ASR_LOADERS = {
         'sensevoice': _load_sensevoice,
         'paraformer': _load_paraformer,
         'fun_asr_nano': _load_fun_asr_nano,
-        'qwen_asr': _load_qwen_asr
+        'qwen_asr': _load_qwen_asr,
+        'firered_asr': _load_firered_asr,
     }
 
     @staticmethod

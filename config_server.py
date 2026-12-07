@@ -13,8 +13,8 @@ class ServerConfig:
     addr = '0.0.0.0'
     port = '6016'
 
-    # 语音模型选择：'qwen_asr', 'fun_asr_nano', 'sensevoice', 'paraformer'
-    model_type = 'qwen_asr'
+    # 语音模型选择：'firered_asr', 'qwen_asr', 'fun_asr_nano', 'sensevoice', 'paraformer'
+    model_type = 'firered_asr'
 
     format_num = True       # 输出时是否将中文数字转为阿拉伯数字
     format_spell = True     # 输出时是否调整中英之间的空格
@@ -23,7 +23,7 @@ class ServerConfig:
     hotwords_path = Path() / 'hot-server.txt' # 全局热词配置文件路径
 
     # 日志配置
-    log_level = 'DEBUG'        # 日志级别：'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
+    log_level = 'INFO'        # 日志级别：'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'
     aligner_idle_timeout = 10  # 对齐引擎空闲多少秒后自动释放显存 (0 表示不释放)
 
     # GPU 预加速配置（有识别任务时，提前调高显存频率，降低延迟，需管理员权限运行）
@@ -86,6 +86,16 @@ class ModelPaths:
     force_aligner_gguf_encoder_backend = force_aligner_gguf_dir / 'qwen3_aligner_encoder_backend.int4.onnx'
     force_aligner_gguf_llm_decode = force_aligner_gguf_dir / 'qwen3_aligner_llm.q5_k.gguf'
 
+    # FireRedASR2 模型路径
+    firered_asr_dir = model_dir / 'FireRedASR' / 'sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26'
+    firered_asr_encoder = firered_asr_dir / 'encoder.int8.onnx'
+    firered_asr_decoder = firered_asr_dir / 'decoder.int8.onnx'
+    firered_asr_tokens = firered_asr_dir / 'tokens.txt'
+
+    firered_asr_ctc_dir = model_dir / 'FireRedASR' / 'sherpa-onnx-fire-red-asr2-ctc-zh_en-int8-2026-02-25'
+    firered_asr_ctc_model = firered_asr_ctc_dir / 'model.int8.onnx'
+    firered_asr_ctc_tokens = firered_asr_ctc_dir / 'tokens.txt'
+
 
 
 class ParaformerArgs:
@@ -126,7 +136,7 @@ class FunASRNanoGGUFArgs:
     onnx_provider = 'CPU'       # ONNX 推理后端 (CPU, DML)
     llm_use_gpu = True          # 是否启用 GPU 加速 GGUF 模型
     vulkan_force_fp32 = False   # 是否强制 FP32 计算（如果 GPU 是 Intel 集显且出现精度溢出，可设为 True）
-    
+
     # 模型细节
     enable_ctc = True           # 是否启用 CTC 热词检索
     n_predict = 512             # LLM 最大生成 token 数
@@ -146,14 +156,14 @@ class Qwen3ASRGGUFArgs:
     llm_fn = ModelPaths.qwen3_asr_gguf_llm_decode.name
 
     # 显卡加速
-    onnx_provider = 'CPU'       # ONNX 推理后端 (CPU, DML)
+    onnx_provider = 'DML'       # ONNX 推理后端 (CPU, DML)
     llm_use_gpu = True          # 是否启用 GPU 加速 GGUF 模型
-    
+
     # 模型细节
     n_ctx = 2048                # 上下文窗口大小
-    chunk_size = 80.0           # 分段长度（秒）
+    chunk_size = 20.0           # 分段长度（秒）
     memory_num = 1              # 记忆段数
-    dml_pad_to = 30             # 开启 DirectML 加速时，短音频统一填充到指定长度，有加速效果
+    dml_pad_to = 20             # 开启 DirectML 加速时，短音频统一填充到指定长度，有加速效果
     verbose = False
 
 
@@ -169,8 +179,24 @@ class ForceAlignerGGUFArgs:
     # 显卡加速
     onnx_provider = 'CPU'       # ONNX 推理后端 (CPU, DML)(推荐保持 DML)
     llm_use_gpu = False          # 是否启用 GPU 加速 GGUF 模型
-    
+
     # 对齐细节
     n_ctx = 4096                # 上下文窗口大小
     dml_pad_to = 30             # 开启 DirectML 加速时，短音频统一填充到指定长度，有加速效果
+
+
+class FireRedASRArgs:
+    """FireRedASR2 模型参数配置"""
+
+    variant = 'aed'             # 'aed' (高精度，默认) 或 'ctc' (极速)
+    encoder = ModelPaths.firered_asr_encoder.as_posix()
+    decoder = ModelPaths.firered_asr_decoder.as_posix()
+    ctc_model = ModelPaths.firered_asr_ctc_model.as_posix()
+    tokens = ModelPaths.firered_asr_tokens.as_posix()
+    num_threads = 6
+    sample_rate = 16000
+    decoding_method = 'greedy_search'
+    provider = 'cpu'
+    max_duration = 60.0
+    debug = False
 
