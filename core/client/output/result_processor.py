@@ -255,6 +255,15 @@ class ResultProcessor:
                 log_str = "; ".join([f"{origin}->{hw}({score:.2f})" for origin, hw, score in potential_matches])
                 logger.debug(f"潜在热词: {log_str}")
 
+        # 空识别结果（或被热词/正则清理后为空）不触发输出、自动回车和 LLM 处理
+        if not text.strip():
+            logger.debug("识别结果为空，跳过输出与 LLM 处理")
+            if Config.save_audio:
+                self.state.pop_audio_file(message.task_id)
+            self._log_modifier_key_state()
+            console.line()
+            return
+
         # 窗口兼容性检测
         paste = Config.paste
         process_name = get_active_window_info().get('process_name', '')

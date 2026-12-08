@@ -52,6 +52,8 @@ async def _process_paste(handler, role_config, content, matched_hotwords) -> tup
         return ("", 0, 0.0)
 
     final_text = TextOutput.strip_punc(polished_text or content)
+    if not final_text:
+        return ("", 0, 0.0)
     await paste_text(final_text, restore_clipboard=Config.restore_clip)
     return (final_text, token_count, gen_time)
 
@@ -100,11 +102,12 @@ async def _process_streaming(handler, role_config, content, matched_hotwords) ->
         final_text = TextOutput.strip_punc(''.join(chunks) or content)
         return (final_text, 0, 0.0)
 
-    # 如果模型没有任何输出，直接打出原文字
+    # 如果模型没有任何输出，降级打出原文字（原文字为空则不打字）
     if not chunks:
         final_text = TextOutput.strip_punc(content)
-        logger.debug(f"output_text: keyboard.write '{final_text}' (降级)")
-        keyboard.write(final_text)
+        if final_text:
+            logger.debug(f"output_text: keyboard.write '{final_text}' (降级)")
+            keyboard.write(final_text)
         return (final_text, 0, 0.0)
     
     # 如果 LLM 只输出标点，会被拦截，就要做补偿输出

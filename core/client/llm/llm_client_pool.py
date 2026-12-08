@@ -6,9 +6,19 @@ LLM 客户端池
 2. 根据 provider 和 api_url 创建和获取客户端
 """
 from openai import OpenAI
+import httpx
 from typing import Dict, Any, Union
+from urllib.parse import urlparse
 from ollama import Client as OllamaClient
 from .llm_constants import APIConfig
+
+
+def _is_local_url(url: str) -> bool:
+    """判断 API URL 是否指向本机回环地址"""
+    if not url:
+        return False
+    host = (urlparse(url).hostname or '').lower()
+    return host in ('127.0.0.1', 'localhost', '::1')
 
 
 class ClientPool:
@@ -45,6 +55,14 @@ class ClientPool:
                 self._clients[cache_key] = OllamaClient(
                     host=final_url,
                     timeout=timeout,
+                )
+            elif _is_local_url(final_url):
+                # 本机模型绕过系统代理，并给足首次推理预热时间
+                local_timeout = max(timeout, 15.0)
+                self._clients[cache_key] = OpenAI(
+                    base_url=final_url,
+                    api_key=final_key,
+                    http_client=httpx.Client(trust_env=False, timeout=local_timeout),
                 )
             else:
                 self._clients[cache_key] = OpenAI(

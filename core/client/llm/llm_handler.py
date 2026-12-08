@@ -171,6 +171,11 @@ class LLMHandler:
         
         # 获取选中文字（如果启用）
         selection_text = get_selected_text(role_config, self.app.state)
+
+        # 无有效输入且无选中文字时，不发送空请求给 LLM
+        if not content.strip() and not selection_text.strip():
+            logger.debug(f"角色 '{role_name}' 的输入内容与选中文字均为空，跳过 LLM 请求")
+            return "", 0, 0.0
         
         # 构建消息
         messages = self.message_builder.build_messages(
@@ -211,6 +216,12 @@ class LLMHandler:
         # 重置中断标志
         self.monitor.reset()
         
+        # 空输入直接跳过输出与 LLM 处理
+        if not text.strip():
+            logger.debug("输入文本为空，跳过 LLM 处理与输出")
+            return LLMResult(result="", role_name=None, processed=False,
+                             token_count=0, polish_time=0.0, input_text="")
+
         # 1. 角色检测
         role_config, content = self.detect_role(text)
 
@@ -226,6 +237,13 @@ class LLMHandler:
 
             return LLMResult(result=text, role_name=None, processed=False, 
                                 token_count=0, polish_time=0, input_text=text)
+
+        # 3. 去除角色前缀后内容为空，且角色未开启选中文字读取时，跳过处理
+        if not content.strip() and not role_config.enable_read_selection:
+            role_display = role_config.display_name or RoleConfig.DEFAULT_ROLE_NAME
+            logger.debug(f"角色 '{role_display}' 有效输入为空且未开启读取选中文字，跳过处理")
+            return LLMResult(result="", role_name=role_display, processed=False,
+                             token_count=0, polish_time=0.0, input_text=content)
 
 
         # 4. 根据输出模式分发处理
