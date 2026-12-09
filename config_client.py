@@ -38,6 +38,8 @@ class ClientConfig:
     paste        = False        # 是否以写入剪切板然后模拟 Ctrl-V 粘贴的方式输出结果
     restore_clip = True         # 模拟粘贴后是否恢复剪贴板
     paste_apps   = ['WeiXin.exe', 'Telegram.exe','rustdesk.exe']  # 匹配时强制粘贴
+    paste_delay  = 0.08         # 写入剪贴板后等待再发送 Ctrl-V 的延时（秒），给远程桌面等留出同步时间
+    restore_clip_delay = 0.4    # 发送 Ctrl-V 后等待再恢复剪贴板的延时（秒）
 
     enter_apps   = [('happ.exe', 0.5), ('hexin.exe', 0.5)]  # (应用名, 延迟秒数) 输出完成后自动回车，如同花顺，输入股票名后，需要回车才能切换
 

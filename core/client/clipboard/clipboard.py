@@ -11,8 +11,10 @@
 import asyncio
 import platform
 from contextlib import contextmanager
+from typing import Optional
 import pyclip
 from pynput import keyboard
+from config_client import ClientConfig as Config
 from . import logger
 
 
@@ -100,41 +102,82 @@ def save_and_restore_clipboard():
             logger.debug("剪贴板已恢复")
 
 
-async def paste_text(text: str, restore_clipboard: bool = True):
+async def _send_paste_hotkey(key_press_delay: float = 0.02) -> None:
+    """
+    模拟发送粘贴快捷键
+
+    Windows/Linux 使用物理左 Ctrl (Key.ctrl_l) 并在按下/释放间保留微小间隔，
+    避免远程桌面（如 RustDesk）的键盘捕获钩子忽略抽象 VK_CONTROL 或漏掉零间隔组合键。
+    """
+    controller = keyboard.Controller()
+    modifier = keyboard.Key.cmd if platform.system() == 'Darwin' else keyboard.Key.ctrl_l
+
+    controller.press(modifier)
+    try:
+        if key_press_delay > 0:
+            await asyncio.sleep(key_press_delay)
+        controller.press('v')
+        try:
+            if key_press_delay > 0:
+                await asyncio.sleep(key_press_delay)
+        finally:
+            controller.release('v')
+        if key_press_delay > 0:
+            await asyncio.sleep(key_press_delay / 2)
+    finally:
+        controller.release(modifier)
+
+
+async def paste_text(
+    text: str,
+    restore_clipboard: bool = True,
+    pre_paste_delay: Optional[float] = None,
+    restore_delay: Optional[float] = None,
+    key_press_delay: Optional[float] = None,
+):
     """
     通过模拟 Ctrl+V 粘贴文本
 
     Args:
         text: 要粘贴的文本
         restore_clipboard: 粘贴后是否恢复原剪贴板内容
+        pre_paste_delay: 写入剪贴板后等待再发送粘贴快捷键的延时（秒）
+        restore_delay: 发送粘贴快捷键后等待再恢复剪贴板的延时（秒）
+        key_press_delay: 粘贴组合键按下/释放之间的间隔（秒）
     """
+    if not text:
+        return
+
+    if pre_paste_delay is None:
+        pre_paste_delay = getattr(Config, 'paste_delay', 0.08)
+    if restore_delay is None:
+        restore_delay = getattr(Config, 'restore_clip_delay', 0.4)
+    if key_press_delay is None:
+        key_press_delay = getattr(Config, 'paste_key_delay', 0.02)
+
     # 保存剪切板
     original = ''
     if restore_clipboard:
         try:
             original = safe_paste()
-        except:
+        except Exception:
             pass
 
     # 复制要粘贴的文本
     pyclip.copy(text)
     logger.debug(f"已复制文本到剪贴板，长度: {len(text)}")
 
-    # 粘贴结果（使用 pynput 模拟 Ctrl+V）
-    controller = keyboard.Controller()
-    if platform.system() == 'Darwin':
-        # macOS: Command+V
-        with controller.pressed(keyboard.Key.cmd):
-            controller.tap('v')
-    else:
-        # Windows/Linux: Ctrl+V
-        with controller.pressed(keyboard.Key.ctrl):
-            controller.tap('v')
-    
+    # 给剪贴板监听程序（如 RustDesk 远程同步）留出同步窗口
+    if pre_paste_delay > 0:
+        await asyncio.sleep(pre_paste_delay)
+
+    # 粘贴结果
+    await _send_paste_hotkey(key_press_delay=key_press_delay)
     logger.debug("已发送粘贴命令 (Ctrl+V)")
 
     # 还原剪贴板
     if restore_clipboard and original:
-        await asyncio.sleep(0.1)
+        if restore_delay > 0:
+            await asyncio.sleep(restore_delay)
         pyclip.copy(original)
         logger.debug("剪贴板已恢复")
